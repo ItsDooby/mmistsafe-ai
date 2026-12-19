@@ -6,9 +6,11 @@ Public site: https://itsdooby.github.io/mmistsafe-ai/
 
 ## Interface
 
-Overview, Samples, Sensor AI, Microscopy AI, Alerts, Performance and Configuration. English and Arabic include RTL layouts. The navy sidebar collapses and carries an animated SVG logo with a reduced-motion alternative. Settings and review events persist in the visitor's browser.
+Overview, Samples, Sensor AI, Microscopy AI, Digital Twin, Alerts, Performance and Configuration. English and Arabic include RTL layouts. The navy sidebar collapses and carries an animated SVG logo with a reduced-motion alternative. Settings and review events persist in the visitor's browser.
 
 The active frontend is `src/product`, entered through `src/main.tsx`. Earlier interfaces are retained under `legacy/ui` and are not built or routed. No backend calls or physical integration are used by the site.
+
+The Digital Twin tab embeds `public/digital-twin.html`, an interactive three.js model of the rig with water-flow, Optical-AI and fault-interlock simulations. Its source and rebuild steps are in `digital-twin/`.
 
 ## Data and model boundaries
 
