@@ -3,7 +3,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { GROUPS, PARTS, MAIN_PATH, SAMPLE_PATH, ZONES, SEQ, FAULTS, CONTAMINANTS, SAMPLE_TYPES, STR } from './data.js';
+import { GROUPS, PARTS, MAIN_PATH, SAMPLE_PATH, ZONES, SEQ, FAULTS, WARNS, CONTAMINANTS, SAMPLE_TYPES, STR } from './data.js';
+import { KINDS, KIND_ORDER, renderPdf, downloadBlob, stamp } from './report.js';
 
 /* ───────────────────────── state & i18n ───────────────────────── */
 const $ = (s, r = document) => r.querySelector(s);
@@ -20,7 +21,10 @@ const S = {
   hist: { temp: [], ec: [] },
   closure: null, closureStart: null, wasCritical: false,
   sample: { type: 'mp', stage: -1, k: 0, res: null, id: null, lab: 'pending', seed: 7, n: 41 },
+  risk: {}, off: { temp: 0, turb: 0, ph: 0 }, warns: new Set(),
+  events: [], reports: [], repN: 0, unread: 0, autoDl: false,
 };
+try { S.autoDl = localStorage.getItem('mistsafe-autodl') === '1'; } catch { /* storage unavailable */ }
 if (qs.has('embed')) document.documentElement.classList.add('embed');
 const t = k => (STR[k] ? (STR[k][S.lang] ?? STR[k].en) : k);
 const L = o => (o ? (o[S.lang] ?? o.en) : '');
@@ -679,6 +683,7 @@ for (const id in PT) {
 /* ───────────────────────── HMI screen ───────────────────────── */
 function drawHMI() {
   const g = hmi.c.getContext('2d'), w = 640, h = 400;
+  g.direction = 'ltr';
   const crit = critical() && running();
   g.fillStyle = '#0d1a33'; g.fillRect(0, 0, w, h);
   g.fillStyle = '#ffffff'; g.font = '800 30px Manrope, Arial'; g.fillText('mist', 26, 48);
@@ -700,10 +705,11 @@ function drawHMI() {
     g.fillStyle = '#9fb3d4'; g.font = '600 15px Manrope, Arial'; g.fillText(k, x + 14, y + 24);
     g.fillStyle = '#ffffff'; g.font = '700 24px Manrope, Arial'; g.fillText(v, x + 14, y + 52);
   });
-  g.fillStyle = crit ? '#c4382b' : running() ? '#1d58d6' : '#2a3a5c';
+  const warn = !crit && running() && S.warns.size;
+  g.fillStyle = crit ? '#c4382b' : warn ? '#b7791f' : running() ? '#1d58d6' : '#2a3a5c';
   g.beginPath(); g.roundRect(22, 334, 596, 48, 10); g.fill();
   g.fillStyle = '#fff'; g.font = '800 20px Manrope, Arial';
-  const msg = crit ? 'CRITICAL · ' + FAULTS.filter(f => S.faults[f.k]).map(f => f.en.toUpperCase()).join(' · ') : running() ? 'NORMAL OPERATION' : 'STANDBY';
+  const msg = crit ? 'CRITICAL · ' + FAULTS.filter(f => S.faults[f.k]).map(f => f.en.toUpperCase()).join(' · ') : warn ? 'WARNING · ' + WARNS.filter(w => S.warns.has(w.k)).map(w => w.en.toUpperCase()).join(' · ') : running() ? 'NORMAL OPERATION' : 'STANDBY';
   g.fillText(msg.slice(0, 52), 40, 365);
   hmi.tx.needsUpdate = true;
 }
@@ -775,6 +781,7 @@ const FAULT_PART = Object.fromEntries(FAULTS.map(f => [f.k, f.part]));
 function applyLook(time) {
   const crit = running();
   const fparts = new Set(FAULTS.filter(f => S.faults[f.k]).map(f => f.part));
+  const wparts = new Set(critical() ? [] : WARNS.filter(w => S.warns.has(w.k)).map(w => w.part));
   const pulse = 0.3 + 0.22 * Math.sin(time * 6);
   for (const id in PT) {
     const p = PT[id];
@@ -785,6 +792,7 @@ function applyLook(time) {
       const b = m.userData.base;
       if (!m.userData.dyn) {
         if (flt) { m.emissive.setHex(0xe0402f); m.emissiveIntensity = pulse; }
+        else if (crit && wparts.has(id)) { m.emissive.setHex(0xd99a1e); m.emissiveIntensity = pulse * 0.9; }
         else if (sel) { m.emissive.setHex(0x2464ef); m.emissiveIntensity = 0.3 + 0.08 * Math.sin(time * 4); }
         else if (hov) { m.emissive.setHex(0x2464ef); m.emissiveIntensity = 0.16; }
         else { m.emissive.copy(b.emissive); m.emissiveIntensity = b.ei; }
@@ -824,15 +832,31 @@ function simTick(now) {
   const comms = S.faults.comms;
   if (!comms) {
     const tt = now / 1000;
-    S.temp = 27.4 + 0.35 * Math.sin(tt / 9) + rnd(0.05);
-    S.ph = 7.4 + 0.04 * Math.sin(tt / 13) + rnd(0.01);
+    const tg = { temp: S.risk.temp ? 11.2 : 0, turb: S.risk.turb ? 6.4 : 0, ph: S.risk.ph ? 1.7 : 0 };
+    for (const k in tg) { S.off[k] += (tg[k] - S.off[k]) * 0.22; if (Math.abs(S.off[k]) < 0.01) S.off[k] = 0; }
+    S.temp = 27.4 + 0.35 * Math.sin(tt / 9) + rnd(0.05) + S.off.temp;
+    S.ph = 7.4 + 0.04 * Math.sin(tt / 13) + rnd(0.01) + S.off.ph;
     S.ec = 820 + 9 * Math.sin(tt / 11) + rnd(2);
-    S.turb = 1.2 + 0.12 * Math.sin(tt / 7) + rnd(0.03) + (S.sample.res && S.sample.type !== 'clean' ? 0.6 : 0);
+    S.turb = 1.2 + 0.12 * Math.sin(tt / 7) + rnd(0.03) + (S.sample.res && S.sample.type !== 'clean' ? 0.6 : 0) + S.off.turb;
     S.dp = 0.18 + 0.02 * Math.sin(tt / 15) + (S.flow > 0.2 ? 0 : -0.15);
     S.imp = 4.2 + 0.1 * Math.sin(tt / 5) + rnd(0.03);
     S.hist.temp.push(S.temp); S.hist.ec.push(S.ec);
     if (S.hist.temp.length > 40) { S.hist.temp.shift(); S.hist.ec.shift(); }
   }
+  checkWarnings();
+}
+function warnActive(w) {
+  const v = S[w.k];
+  return Array.isArray(w.lim) ? v < w.lim[0] || v > w.lim[1] : v >= w.lim;
+}
+function checkWarnings() {
+  if (!running() || S.faults.sensor || S.faults.comms) return;
+  const cur = new Set(WARNS.filter(warnActive).map(w => w.k));
+  for (const w of WARNS) {
+    if (cur.has(w.k) && !S.warns.has(w.k)) logEvent('warn', `Warning: ${w.en} (${repVal(w.k)})`, `تحذير: ${w.ar} (${iso(repVal(w.k))})`);
+    if (!cur.has(w.k) && S.warns.has(w.k)) logEvent('ok', `Back to normal: ${w.en} (${repVal(w.k)})`, `عادت القراءة لطبيعتها: ${w.ar} (${iso(repVal(w.k))})`);
+  }
+  S.warns = cur;
 }
 
 function update(dt, now) {
@@ -912,7 +936,7 @@ function update(dt, now) {
   // optical run
   if (S.mode === 'optical' && S.sample.stage >= 0 && S.sample.stage < 5 && !crit) {
     S.sample.t += dt;
-    if (S.sample.t > 1.25) { S.sample.t = 0; S.sample.stage++; onStage(); }
+    if (S.sample.t > 1.25) { S.sample.t = 0; S.sample.stage++; onStage(); if (S.sample.stage === 5) sampleDone(); }
     drawMicro(); drawSignals();
   }
 }
@@ -954,7 +978,7 @@ function genSample(type, seed) {
     for (let c = 0; c < 4; c++) {
       const [cx, cy] = place(60);
       const n = 3 + Math.floor(R() * 5);
-      for (let i = 0; i < n; i++) objs.push({ kind: 'rod', x: cx + (R() - 0.5) * 70, y: cy + (R() - 0.5) * 60, len: 22 + R() * 16, w: 6.5, a: R() * Math.PI, r: 16, flag: true, tag: 'Rod' });
+      for (let i = 0; i < n; i++) objs.push({ kind: 'rod', x: cx + (R() - 0.5) * 120, y: cy + (R() - 0.5) * 90, len: 22 + R() * 16, w: 6.5, a: R() * Math.PI, r: 16, flag: true, tag: 'Rod' });
     }
     for (let i = 0; i < 4; i++) { const [x, y] = place(); objs.push({ kind: 'coccus', x, y, r: 5 + R() * 2, flag: false }); }
     for (let i = 0; i < 6; i++) { const [x, y] = place(); objs.push({ kind: 'speck', x, y, r: 1.5 + R() * 2, flag: false }); }
@@ -986,7 +1010,7 @@ function genSample(type, seed) {
     });
     opt.push(o); imp.push(z);
   }
-  return { objs, flagged, P, sizes, mean, conc, opt, imp, umPerPx };
+  return { type, objs, flagged, P, sizes, mean, conc, opt, imp, umPerPx };
 }
 function startRun() {
   if (critical()) return;
@@ -1007,12 +1031,13 @@ function onStage() {
   if (st >= 3) renderResults();
 }
 
-function drawMicro() {
-  const cv = $('#mic');
+function drawMicro(cvArg, full) {
+  const cv = cvArg || $('#mic');
   if (!cv) return;
   const g = cv.getContext('2d'), W = cv.width, H = cv.height;
-  const st = S.sample.stage, res = S.sample.res, type = S.sample.type;
+  const st = full ? 5 : S.sample.stage, res = S.sample.res, type = S.sample.res ? S.sample.res.type : S.sample.type;
   const leg = type === 'leg';
+  g.direction = 'ltr';
   // background
   const bg = g.createRadialGradient(W / 2, H / 2, 40, W / 2, H / 2, W * 0.72);
   bg.addColorStop(0, leg ? '#fbf1f5' : '#f6f9fe'); bg.addColorStop(1, leg ? '#d9c3cd' : '#c9d6e8');
@@ -1042,7 +1067,7 @@ function drawMicro() {
     const k = st === 3 ? Math.min(1, S.sample.t / 1.0) : 1;
     const n = Math.ceil(res.flagged.length * k);
     g.font = '700 10px Manrope, sans-serif';
-    const labelled = new Set([...res.flagged].sort((a, b) => b.r - a.r).slice(0, 6));
+    const labelled = new Set([...res.flagged].sort((a, b) => b.r - a.r).slice(0, type === 'leg' ? 3 : 6));
     res.flagged.slice(0, n).forEach(o => {
       const r = o.r + 6;
       g.strokeStyle = '#2464ef'; g.lineWidth = 1.6; g.strokeRect(o.x - r, o.y - r, r * 2, r * 2);
@@ -1119,6 +1144,7 @@ function drawSignals() {
   const cv = $('#sig');
   if (!cv) return;
   const g = cv.getContext('2d'), W = cv.width, H = cv.height;
+  g.direction = 'ltr';
   g.clearRect(0, 0, W, H);
   g.strokeStyle = '#e4e9f2'; g.lineWidth = 1;
   for (let i = 1; i < 4; i++) { g.beginPath(); g.moveTo(0, (H / 4) * i); g.lineTo(W, (H / 4) * i); g.stroke(); }
@@ -1142,7 +1168,7 @@ function applyLang() {
   document.documentElement.dir = S.lang === 'ar' ? 'rtl' : 'ltr';
   $$('[data-t]').forEach(el => { el.textContent = t(el.dataset.t); });
   $('#lang').textContent = S.lang === 'ar' ? 'English' : 'العربية';
-  renderPartsList(); renderPanel(); renderCard(); syncLabels();
+  renderPartsList(); renderPanel(); renderCard(); syncLabels(); renderReports();
 }
 function setMode(m) {
   S.mode = m;
@@ -1196,7 +1222,8 @@ function reading(k) {
     lab: [t('r_lab'), S.sample.res ? (S.sample.lab === 'verified' ? t('verified') : t('pending')) : '—'],
   }[k];
   if (!v) return null;
-  return { label: v[0], val: `<span dir="ltr">${v[1]}</span>` + (['temp', 'ph', 'ec', 'turb', 'flow'].includes(k) ? stale : ''), bad: !!v[2] };
+  const warn = running() && S.warns.has(k) && !err;
+  return { warn, label: v[0], val: `<span dir="ltr">${v[1]}</span>` + (['temp', 'ph', 'ec', 'turb', 'flow'].includes(k) ? stale : ''), bad: !!v[2] };
 }
 
 function renderCard() {
@@ -1220,7 +1247,7 @@ function renderCard() {
 function updateCardLive() {
   $$('#card [data-r]').forEach(d => {
     const r = reading(d.dataset.r);
-    if (r) { d.className = 'rd' + (r.bad ? ' bad' : ''); d.innerHTML = `<span>${r.label}</span><strong>${r.val}</strong>`; }
+    if (r) { d.className = 'rd' + (r.bad ? ' bad' : r.warn ? ' warn' : ''); d.innerHTML = `<span>${r.label}</span><strong>${r.val}</strong>`; }
   });
 }
 
@@ -1299,14 +1326,18 @@ function renderResults() {
     <p class="fine">${t('not_conf')}</p></div>
   <div class="kpis">
     <div><span>${t('detected')}</span><strong>${res.flagged.length}</strong></div>
-    <div><span>${t('conc')}</span><strong>${sm.stage >= 4 ? res.conc.toLocaleString() : '…'}</strong><small>/L</small></div>
-    <div><span>${t('mean_size')}</span><strong>${res.flagged.length ? (res.mean < 10 ? fmt(res.mean, 1) : Math.round(res.mean)) : '—'}</strong><small>µm</small></div>
+    <div><span>${t('conc')}</span><strong>${sm.stage >= 4 ? res.conc.toLocaleString() : '…'}</strong><small dir="ltr">/L</small></div>
+    <div><span>${t('mean_size')}</span><strong>${res.flagged.length ? (res.mean < 10 ? fmt(res.mean, 1) : Math.round(res.mean)) : '—'}</strong><small dir="ltr">µm</small></div>
   </div>
-  <div class="box"><div class="bt">${t('sizes')}</div><div class="sizes">${['<10', '10–50', '50–100', '>100'].map((lb, i) => `<div><div class="col"><i style="height:${(res.sizes[i] / maxSz) * 100}%"></i></div><b>${res.sizes[i]}</b><span>${lb} µm</span></div>`).join('')}</div></div>
+  <div class="box"><div class="bt">${t('sizes')}</div><div class="sizes">${['<10', '10–50', '50–100', '>100'].map((lb, i) => `<div><div class="col"><i style="height:${(res.sizes[i] / maxSz) * 100}%"></i></div><b>${res.sizes[i]}</b><span dir="ltr">${lb} µm</span></div>`).join('')}</div></div>
   <div class="box labbox"><div><span class="muted">${t('lab')}</span><strong class="lab ${sm.lab}">${sm.stage >= 4 ? (sm.lab === 'verified' ? '✓ ' + t('verified') : t('pending')) : '…'}</strong><small>${t('ref_method')}: ${L(ref.ref)}</small></div>
   ${sm.stage >= 5 && sm.lab !== 'verified' ? `<button class="outline" id="verify">${t('mark_ver')}</button>` : ''}</div>`;
   const v = $('#verify');
-  if (v) v.onclick = () => { sm.lab = 'verified'; renderResults(); };
+  if (v) v.onclick = () => {
+    sm.lab = 'verified'; renderResults();
+    const ref = CONTAMINANTS.find(c => c.k === (sm.res.type === 'clean' ? 'mp' : sm.res.type)).ref;
+    logEvent('lab', `Sample ${sm.id} verified by lab (${ref.en})`, `تأكيد العينة ${iso(sm.id)} مخبريًا (${iso(ref.ar)})`);
+  };
 }
 function updateStages() {
   $$('.stages span').forEach(s => {
@@ -1332,6 +1363,9 @@ function pDash() {
   </div>
   <div class="hrow"><h3>${t('faults')}</h3><button class="text" id="clear">${t('clear')}</button></div>
   <div class="faults">${FAULTS.map(f => `<label class="${S.faults[f.k] ? 'on' : ''}"><input type="checkbox" data-f="${f.k}" ${S.faults[f.k] ? 'checked' : ''}><span class="sw"></span><span><strong>${L(f)}</strong><small>${PARTS[f.part].code} · ${L(f.d)}</small></span></label>`).join('')}</div>
+  <h3>${t('risk')}</h3><p class="muted">${t('risk_d')}</p>
+  <div class="faults risk">${WARNS.map(w => `<label class="${S.risk[w.k] ? 'on' : ''}"><input type="checkbox" data-risk="${w.k}" ${S.risk[w.k] ? 'checked' : ''}><span class="sw"></span><span><strong>${L(w.sc)}</strong><small>${PARTS[w.part].code} · ${L(w.d)}</small></span></label>`).join('')}</div>
+  <button class="outline wide" data-genrep>${t('gen_rep')}</button>
   <h3>${t('readings')}</h3>
   <div class="rlist">
     <div class="rrow" data-rr="temp"><span></span><canvas data-spark="temp" width="120" height="28"></canvas><strong></strong></div>
@@ -1372,8 +1406,17 @@ function bindPanel() {
   if (st) st.onchange = () => { S.sample.type = st.value; };
   const run = $('#run');
   if (run) run.onclick = startRun;
+  panel.querySelectorAll('[data-risk]').forEach(cb => (cb.onchange = () => {
+    S.risk[cb.dataset.risk] = cb.checked;
+    cb.closest('label').classList.toggle('on', cb.checked);
+    if (cb.checked) { S.sel = 'S1'; renderCard(); focusParts(['S1', 'SP1', 'F1'], null, 110); }
+  }));
+  panel.querySelectorAll('[data-genrep]').forEach(b => (b.onclick = manualReport));
   panel.querySelectorAll('[data-f]').forEach(cb => (cb.onchange = () => {
     S.faults[cb.dataset.f] = cb.checked;
+    const f = FAULTS.find(x => x.k === cb.dataset.f);
+    if (cb.checked) logEvent('fault', `Fault: ${f.en} (${PARTS[f.part].code})`, `عطل: ${f.ar} (${iso(PARTS[f.part].code)})`);
+    else logEvent('clear', `Fault cleared: ${f.en}`, `زال العطل: ${f.ar}`);
     cb.closest('label').classList.toggle('on', cb.checked);
     if (cb.checked) {
       const pid = FAULT_PART[cb.dataset.f];
@@ -1383,7 +1426,10 @@ function bindPanel() {
     syncLabels();
   }));
   const cl = $('#clear');
-  if (cl) cl.onclick = () => { S.faults = {}; S.closure = null; S.closureStart = null; renderPanel(); syncLabels(); resetView(); };
+  if (cl) cl.onclick = () => {
+    FAULTS.filter(f => S.faults[f.k]).forEach(f => logEvent('clear', `Fault cleared: ${f.en}`, `زال العطل: ${f.ar}`));
+    S.faults = {}; S.closure = null; S.closureStart = null; renderPanel(); syncLabels(); resetView();
+  };
 }
 
 function spark(cv, arr, col) {
@@ -1400,10 +1446,12 @@ function updateLive() {
   $$('[data-live]').forEach(el => {
     const k = el.dataset.live;
     if (k === 'state') {
-      el.className = 'statecard ' + (crit ? 'crit' : running() ? 'ok' : 'idle');
+      const warn = !crit && running() && S.warns.size;
+      el.className = 'statecard ' + (crit ? 'crit' : warn ? 'warn' : running() ? 'ok' : 'idle');
       const active = FAULTS.filter(f => S.faults[f.k]);
       el.innerHTML = crit
         ? `<strong>⚠ ${t('critical')}</strong><p>${t('critical_d')}</p><div class="fl">${active.map(f => `<span>${L(f)}</span>`).join('')}</div>`
+        : warn ? `<strong>⚠ ${t('warning')}</strong><p>${t('warning_d')}</p><div class="fl">${WARNS.filter(w => S.warns.has(w.k)).map(w => `<span>${L(w)}</span>`).join('')}</div>`
         : running() ? `<strong>● ${t('normal')}</strong><p>${t('normal_d')}</p>` : `<strong>${t('standby')}</strong><p>${t('standby_d')}</p>`;
       return;
     }
@@ -1425,17 +1473,216 @@ function updateLive() {
     el.querySelector('span').textContent = r.label;
     el.querySelector('strong').innerHTML = r.val;
     el.classList.toggle('bad', r.bad);
+    el.classList.toggle('warn', !!r.warn);
   });
   $$('[data-spark]').forEach(cv => spark(cv, S.hist[cv.dataset.spark], '#2464ef'));
   updateCardLive();
   const ban = $('#alarm');
-  ban.hidden = !crit;
+  const warnB = !crit && running() && S.warns.size > 0;
+  ban.hidden = !crit && !warnB;
+  ban.classList.toggle('warn', !!warnB);
+  if (warnB) ban.innerHTML = `<strong>⚠ ${t('warning')}</strong><span>${WARNS.filter(w => S.warns.has(w.k)).map(w => L(w)).join(' · ')}</span>`;
   if (crit) ban.innerHTML = `<strong>⚠ ${t('critical')}</strong><span>${FAULTS.filter(f => S.faults[f.k]).map(f => L(f)).join(' · ')}</span><em>${t('pump_t')} ${t('OFF')} · ${t('valve_t')} ${S.valve > 0.02 ? t('CLOSING') : t('CLOSED')}</em>`;
 }
 
+/* ───────────────────────── events & automatic reports ───────────────────────── */
+let pending = null, genChain = Promise.resolve();
+function logEvent(type, en, ar, auto = true) {
+  const ev = { time: new Date(), type, en, ar };
+  S.events.push(ev);
+  if (S.events.length > 80) S.events.shift();
+  if (!auto) return ev;
+  const now = performance.now();
+  if (!pending) pending = { events: [], due: now + 2200 };
+  pending.events.push(ev);
+  pending.due = Math.max(pending.due, now + 1200);
+  return ev;
+}
+function sampleDone() {
+  const r = S.sample.res;
+  const top = Object.entries(r.P).sort((a, b) => b[1] - a[1])[0];
+  const c = CONTAMINANTS.find(x => x.k === top[0]);
+  const ty = SAMPLE_TYPES.find(x => x.k === r.type);
+  logEvent('sample', `Sample ${S.sample.id} analysed (${ty.en}): top ${c.en} ${Math.round(top[1] * 100)}%`, `تحليل العينة ${iso(S.sample.id)} (${ty.ar}): الأعلى ${c.ar} ${iso(Math.round(top[1] * 100) + '%')}`);
+}
+function manualReport() {
+  const ev = logEvent('manual', 'Report requested manually', 'طُلب التقرير يدويًا', false);
+  createReport([ev]);
+}
+function repVal(k) {
+  const f = S.faults;
+  if (['temp', 'ph', 'ec', 'turb'].includes(k) && f.sensor && running()) return 'ERR';
+  return {
+    temp: fmt(S.temp) + ' °C', ph: fmt(S.ph, 2), ec: Math.round(S.ec) + ' µS/cm', turb: fmt(S.turb, 2) + ' NTU',
+    flow: fmt(S.flow, 2) + ' L/min', level: Math.round(S.level * 100) + ' %', dp: fmt(Math.max(0, S.dp), 2) + ' bar',
+    comms: f.comms ? 'LOST' : 'OK', leak: f.leak ? 'WET' : 'DRY', uv: running() && f.uv ? 'FAULT' : S.uvOn ? 'READY' : 'OFF',
+  }[k];
+}
+function trendImg(arr, col) {
+  const c = document.createElement('canvas'); c.width = 680; c.height = 92;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  g.strokeStyle = '#eef1f6'; for (let i = 1; i < 3; i++) { g.beginPath(); g.moveTo(0, i * 30.6); g.lineTo(680, i * 30.6); g.stroke(); }
+  if (arr.length > 1) {
+    const lo = Math.min(...arr), hi = Math.max(...arr), span = hi - lo || 1;
+    g.strokeStyle = col; g.lineWidth = 3; g.beginPath();
+    arr.forEach((v, i) => { const x = (i / (arr.length - 1)) * 676 + 2, y = 86 - ((v - lo) / span) * 78; i ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.stroke();
+    g.fillStyle = '#53647e'; g.font = '600 15px Manrope, Arial'; g.direction = 'ltr';
+    g.fillText(`max ${hi.toFixed(1)}`, 6, 18); g.fillText(`min ${lo.toFixed(1)}`, 6, 86);
+  }
+  return c.toDataURL('image/png');
+}
+function actionsFor(snapFaults, snapWarns) {
+  const A = [];
+  const F = {
+    low_water: ['Refill T1 and check the inlet valve IN-01 before restart.', 'أعد تعبئة T1 وافحص صمام المدخل IN-01 قبل إعادة التشغيل.'],
+    leak: ['Inspect fittings and pipes around the base, dry LK1, then restart.', 'افحص الوصلات والأنابيب حول القاعدة وجفّف LK1 ثم أعد التشغيل.'],
+    flow: ['Check P1 and the F1 filter for clogging (compare PT1/PT2).', 'افحص المضخة P1 والمرشح F1 بحثًا عن انسداد (قارن PT1/PT2).'],
+    uv: ['Check the UV1 lamp and ballast; re-validate the dose before restart.', 'افحص مصباح UV1 ووحدة التشغيل، وأعد التحقق من الجرعة قبل التشغيل.'],
+    sensor: ['Recalibrate or replace the faulty S1 probe.', 'أعد معايرة حساس S1 المعطل أو استبدله.'],
+    comms: ['Check Wi-Fi and the MQTT broker; the local ESP32 interlock stays active.', 'افحص Wi-Fi ووسيط MQTT؛ يبقى قفل الأمان المحلي في ESP32 فعالًا.'],
+  };
+  const W = {
+    temp: ['Check for stagnation, flush the line, and send a sample for Legionella PCR/culture.', 'تحقق من ركود المياه واغسل الخط، وأرسل عينة لفحص الليجيونيلا PCR والزراعة.'],
+    turb: ['Check the F1 filter and run an Optical-AI sample analysis.', 'افحص المرشح F1 وشغّل تحليل عينة بصريًا.'],
+    ph: ['Check the source water and recalibrate the pH probe.', 'افحص مصدر المياه وأعد معايرة حساس pH.'],
+  };
+  snapFaults.forEach(k => A.push({ en: F[k][0], ar: F[k][1] }));
+  snapWarns.forEach(k => A.push({ en: W[k][0], ar: W[k][1] }));
+  if (snapFaults.length) A.unshift({ en: 'Mist stopped by the ESP32 safety interlock. Fix the cause, then clear the fault to resume.', ar: 'أوقف قفل الأمان في ESP32 الرذاذ. عالج السبب ثم أزل العطل لاستئناف التشغيل.' });
+  const r = S.sample.res;
+  if (r && S.sample.stage >= 5 && S.sample.lab !== 'verified' && r.type !== 'clean') {
+    const top = Object.entries(r.P).sort((a, b) => b[1] - a[1])[0];
+    const c = CONTAMINANTS.find(x => x.k === top[0]);
+    A.push({ en: `Send sample ${S.sample.id} for ${c.ref.en} confirmation (${c.en}).`, ar: `أرسل العينة ${iso(S.sample.id)} للتأكيد بفحص ${iso(c.ref.ar)} (${c.ar}).` });
+  }
+  if (!A.length) A.push({ en: 'No action required. All conditions are within range.', ar: 'لا يلزم أي إجراء؛ جميع الشروط ضمن النطاق.' });
+  return A;
+}
+function capture3D() {
+  renderer.render(scene, camera);
+  const src = renderer.domElement, c = document.createElement('canvas');
+  c.width = src.width; c.height = src.height;
+  const g = c.getContext('2d');
+  const bg = g.createRadialGradient(c.width * 0.45, c.height * 0.35, 10, c.width * 0.45, c.height * 0.35, c.width * 0.8);
+  bg.addColorStop(0, '#fbfcfe'); bg.addColorStop(0.6, '#eef2f8'); bg.addColorStop(1, '#e3e9f2');
+  g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(src, 0, 0);
+  return c.toDataURL('image/jpeg', 0.86);
+}
+const iso = v => '\u2066' + v + '\u2069';
+function createReport(triggers) {
+  const types = new Set(triggers.map(e => e.type));
+  const kind = types.has('fault') ? 'incident' : types.has('warn') ? 'warning' : types.has('clear') ? 'recovery' : types.has('ok') ? 'normal' : types.has('sample') ? 'sample' : types.has('lab') ? 'lab' : 'manual';
+  const crit = critical() && running();
+  const RK = ['temp', 'ph', 'ec', 'turb', 'flow', 'level', 'dp', 'uv', 'leak', 'comms'];
+  const ar = k => STR['r_' + k];
+  const readings = RK.map(k => {
+    const val = repVal(k);
+    let st = 'ok';
+    if (val === 'ERR') st = 'err';
+    else if (S.warns.has(k)) st = 'warn';
+    else if ((k === 'uv' && val === 'FAULT') || (k === 'leak' && val === 'WET') || (k === 'comms' && val === 'LOST') || (k === 'level' && S.faults.low_water) || (k === 'flow' && S.faults.flow)) st = 'err';
+    else if (S.faults.comms && ['temp', 'ph', 'ec', 'turb'].includes(k)) st = 'stale';
+    return { en: ar(k).en, ar: ar(k).ar, val, st };
+  });
+  const fk = FAULTS.filter(f => S.faults[f.k]).map(f => f.k);
+  const wk = WARNS.filter(w => S.warns.has(w.k)).map(w => w.k);
+  let sample = null;
+  const r = S.sample.res;
+  if (r && S.sample.stage >= 5) {
+    const mc = document.createElement('canvas'); mc.width = 480; mc.height = 330;
+    const keepLang = S.lang; S.lang = 'en'; drawMicro(mc, true); S.lang = keepLang;
+    const top = Object.entries(r.P).sort((a, b) => b[1] - a[1])[0][0];
+    const ty = SAMPLE_TYPES.find(x => x.k === r.type);
+    const ref = CONTAMINANTS.find(c => c.k === (r.type === 'clean' ? 'mp' : r.type)).ref.en;
+    sample = {
+      id: S.sample.id, typeEn: ty.en, typeAr: ty.ar, lab: S.sample.lab, ref, img: mc.toDataURL('image/jpeg', 0.9),
+      probs: CONTAMINANTS.map(c => ({ en: c.en, ar: c.ar, v: r.P[c.k], top: c.k === top && r.type !== 'clean' })),
+      count: r.flagged.length, conc: r.conc, mean: r.flagged.length ? (r.mean < 10 ? r.mean.toFixed(1) : Math.round(r.mean)) + ' µm' : '—',
+    };
+  }
+  S.repN++;
+  const snap = {
+    id: `RPT-${String(S.repN).padStart(4, '0')}`, time: new Date(), kind, triggers,
+    state: crit ? 'critical' : running() && S.warns.size ? 'warning' : running() ? 'normal' : 'standby',
+    pump: S.flow > 0.2, uv: running() && S.faults.uv ? 'fault' : S.uvOn ? 'ready' : 'off', valve: S.valve > 0.5,
+    closure: types.has('fault') ? S.closure : null,
+    readings,
+    faults: fk.map(k => { const f = FAULTS.find(x => x.k === k); return { en: f.en, ar: f.ar, code: PARTS[f.part].code }; }),
+    warns: wk.map(k => { const w = WARNS.find(x => x.k === k); return { en: `${w.en} (${repVal(k)})`, ar: `${w.ar} (${iso(repVal(k))})`, code: PARTS[w.part].code }; }),
+    actions: actionsFor(fk, wk), sample,
+    events: S.events.slice(-12).reverse(),
+    img3d: capture3D(), trendT: trendImg(S.hist.temp, '#2464ef'), trendEC: trendImg(S.hist.ec, '#14a8a0'),
+  };
+  const rep = { snap, blob: null, busy: false };
+  S.reports.unshift(rep);
+  S.unread++;
+  renderReports(); toast(rep);
+  if (S.autoDl) downloadReport(rep);
+  return rep;
+}
+function repName(rep) { return `MistSafe-${rep.snap.id}-${rep.snap.kind}.pdf`; }
+function downloadReport(rep) {
+  if (rep.blob) { downloadBlob(rep.blob, repName(rep)); return; }
+  rep.busy = true; renderReports();
+  genChain = genChain.then(async () => {
+    try { rep.blob = await renderPdf(rep.snap); downloadBlob(rep.blob, repName(rep)); }
+    catch (e) { console.error(e); toastMsg(t('rep_fail')); }
+    rep.busy = false; renderReports();
+  });
+}
+function repTitle(rep) { return `${rep.snap.id} · ${KINDS[rep.snap.kind][S.lang]}`; }
+function renderReports() {
+  const b = $('#tb-reports .badge');
+  b.textContent = S.unread; b.hidden = !S.unread;
+  const el = $('#replist');
+  if (!el) return;
+  el.innerHTML = S.reports.length ? S.reports.map((rep, i) => `
+    <div class="rep"><i class="kd" style="background:${KINDS[rep.snap.kind].col}"></i>
+      <div><b>${repTitle(rep)}</b><small><span dir="ltr">${stamp(rep.snap.time).slice(11)}</span> · ${rep.snap.triggers.map(e => e[S.lang]).join(' · ')}</small></div>
+      <button class="outline sm" data-dl="${i}" ${rep.busy ? 'disabled' : ''}>${rep.busy ? t('making') : '⤓ ' + t('download')}</button></div>`).join('')
+    : `<p class="muted">${t('no_reps')}</p>`;
+  el.querySelectorAll('[data-dl]').forEach(btn => (btn.onclick = () => downloadReport(S.reports[+btn.dataset.dl])));
+  const ev = $('#evlist');
+  if (ev) ev.innerHTML = S.events.slice(-30).reverse().map(e => `<div class="ev"><i class="kd ${e.type}"></i><span dir="ltr">${stamp(e.time).slice(11)}</span><span>${e[S.lang]}</span></div>`).join('') || `<p class="muted">—</p>`;
+}
+let toastT = 0;
+function toast(rep) {
+  const el = $('#toast');
+  el.innerHTML = `<i class="kd" style="background:${KINDS[rep.snap.kind].col}"></i><div><b>${t('rep_ready')}</b><small>${repTitle(rep)}</small></div><button class="outline sm">⤓ ${t('download')}</button><button class="x" aria-label="close">×</button>`;
+  el.hidden = false;
+  el.querySelector('.outline').onclick = () => downloadReport(rep);
+  el.querySelector('.x').onclick = () => { el.hidden = true; };
+  clearTimeout(toastT); toastT = setTimeout(() => { el.hidden = true; }, 7000);
+}
+function toastMsg(msg) {
+  const el = $('#toast');
+  el.innerHTML = `<div><b>${msg}</b></div><button class="x" aria-label="close">×</button>`;
+  el.hidden = false; el.querySelector('.x').onclick = () => { el.hidden = true; };
+  clearTimeout(toastT); toastT = setTimeout(() => { el.hidden = true; }, 6000);
+}
+function openDrawer(which) {
+  S.partsOpen = which === 'parts' ? !S.partsOpen : false;
+  S.repOpen = which === 'reports' ? !S.repOpen : false;
+  $('#parts').classList.toggle('open', S.partsOpen); $('#tb-parts').classList.toggle('on', S.partsOpen);
+  $('#reports').classList.toggle('open', S.repOpen); $('#tb-reports').classList.toggle('on', S.repOpen);
+  if (S.repOpen) { S.unread = 0; renderReports(); }
+}
+$('#tb-reports').onclick = () => openDrawer('reports');
+$('#reports .x').onclick = () => openDrawer('reports');
+$('#genrep').onclick = manualReport;
+const adl = $('#autodl');
+adl.checked = S.autoDl;
+adl.closest('label').classList.toggle('on', S.autoDl);
+adl.onchange = () => {
+  S.autoDl = adl.checked; adl.closest('label').classList.toggle('on', S.autoDl);
+  try { localStorage.setItem('mistsafe-autodl', S.autoDl ? '1' : '0'); } catch { /* ignore */ }
+};
+
 /* toolbar */
-$('#tb-parts').onclick = () => { S.partsOpen = !S.partsOpen; $('#parts').classList.toggle('open', S.partsOpen); $('#tb-parts').classList.toggle('on', S.partsOpen); };
-$('#parts .x').onclick = () => $('#tb-parts').click();
+$('#tb-parts').onclick = () => openDrawer('parts');
+$('#parts .x').onclick = () => openDrawer('parts');
 $('#tb-explode').onclick = () => { S.explodeT = S.explodeT ? 0 : 1; $('#tb-explode').classList.toggle('on', !!S.explodeT); if (S.explodeT) flyTo(DEF.t.clone().setY(48), fitDist(185), DEF.d); else resetView(); };
 $('#tb-labels').onclick = () => { S.labels = !S.labels; $('#tb-labels').classList.toggle('on', S.labels); syncLabels(); };
 $('#tb-rotate').onclick = () => { S.rotate = !S.rotate; controls.autoRotate = S.rotate; $('#tb-rotate').classList.toggle('on', S.rotate); };
@@ -1474,6 +1721,7 @@ function frame(now) {
     renderer.domElement.style.cursor = id ? 'pointer' : '';
   }
   if (now - lastTick > 1000) { lastTick = now; simTick(now); }
+  if (pending && now >= pending.due && !S.closureStart) { const evs = pending.events; pending = null; createReport(evs); }
   update(dt, now);
   if (now - lastHMI > 400) { lastHMI = now; drawHMI(); }
   if (now - lastLive > 250) {
@@ -1497,4 +1745,4 @@ resetView(1.6);
 drawHMI();
 requestAnimationFrame(t0 => { prev = t0; requestAnimationFrame(frame); });
 setTimeout(() => $('#loader').classList.add('gone'), 300);
-window.__twin = { scene, floor, grid, plumbing, sun, PT, S, setMode, select, startRun, setSeq, camera, controls };
+window.__twin = { createReport, manualReport, scene, floor, grid, plumbing, sun, PT, S, setMode, select, startRun, setSeq, camera, controls };

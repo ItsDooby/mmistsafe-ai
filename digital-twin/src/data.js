@@ -145,11 +145,24 @@ export const FAULTS = [
   { k: 'comms',     part: 'CTRL',en: 'Communications lost',  ar: 'انقطاع الاتصال',      d: { en: 'MQTT / Wi-Fi link down', ar: 'انقطاع Wi-Fi أو MQTT' } },
 ];
 
+// Abnormal-reading warnings (do not stop the mist; raise risk + recommend lab sample)
+export const WARNS = [
+  { k: 'temp', part: 'S1', lim: 35, en: 'High-risk temperature', ar: 'حرارة عالية الخطورة',
+    d: { en: 'Water ≥ 35 °C (Legionella growth band)', ar: 'المياه ≥ 35 °م (نطاق نمو الليجيونيلا)' },
+    sc: { en: 'Stagnation / heat', ar: 'ركود وارتفاع الحرارة' } },
+  { k: 'turb', part: 'S1', lim: 5, en: 'High turbidity', ar: 'ارتفاع العكارة',
+    d: { en: 'Turbidity above 5 NTU', ar: 'العكارة أعلى من 5 NTU' },
+    sc: { en: 'Turbidity spike', ar: 'ارتفاع مفاجئ في العكارة' } },
+  { k: 'ph', part: 'S1', lim: [6.5, 8.5], en: 'pH out of range', ar: 'pH خارج النطاق',
+    d: { en: 'pH outside 6.5–8.5', ar: 'pH خارج النطاق 6.5–8.5' },
+    sc: { en: 'pH drift', ar: 'انحراف pH' } },
+];
+
 export const CONTAMINANTS = [
   { k: 'mp',  en: 'Microplastics',            ar: 'الميكروبلاستيك',             ref: { en: 'FTIR / Raman', ar: 'FTIR / Raman' } },
   { k: 'leg', en: 'Legionella',               ar: 'الليجيونيلا',                ref: { en: 'PCR + culture', ar: 'PCR والزراعة' } },
   { k: 'alg', en: 'Algae & cyanobacteria',    ar: 'الطحالب والبكتيريا الزرقاء', ref: { en: 'Microscopy', ar: 'الفحص المجهري' } },
-  { k: 'vir', en: 'Viruses (SARS-CoV-2)',     ar: 'الفيروسات (SARS-CoV-2)',     ref: { en: 'RT-qPCR', ar: 'RT-qPCR' } },
+  { k: 'vir', en: 'Viruses (SARS-CoV-2)',     ar: 'الفيروسات · SARS-CoV-2',     ref: { en: 'RT-qPCR', ar: 'RT-qPCR' } },
 ];
 
 export const SAMPLE_TYPES = [
@@ -269,5 +282,21 @@ export const STR = {
   r_leak: { en: 'Leak', ar: 'التسرب' },
   r_pump: { en: 'Pump', ar: 'المضخة' },
   stale:  { en: 'stale', ar: 'قديمة' },
+  reports:   { en: 'Reports', ar: 'التقارير' },
+  gen_rep:   { en: 'Generate report now', ar: 'إنشاء تقرير الآن' },
+  auto_dl:   { en: 'Auto-download PDF', ar: 'تنزيل PDF تلقائيًا' },
+  auto_dl_d: { en: 'Save each new report as a PDF file', ar: 'حفظ كل تقرير جديد كملف PDF' },
+  auto_gen:  { en: 'Reports are created automatically when a fault starts or clears, a reading leaves its safe range, or a sample is analysed.', ar: 'تُنشأ التقارير تلقائيًا عند حدوث عطل أو زواله، أو خروج قراءة عن نطاقها الآمن، أو اكتمال تحليل عينة.' },
+  no_reps:   { en: 'No reports yet.', ar: 'لا توجد تقارير بعد.' },
+  download:  { en: 'PDF', ar: 'PDF' },
+  making:    { en: 'Creating…', ar: 'جارٍ الإنشاء…' },
+  rep_ready: { en: 'Report created', ar: 'تم إنشاء تقرير' },
+  rep_fail:  { en: 'Could not create the PDF in this browser.', ar: 'تعذّر إنشاء ملف PDF في هذا المتصفح.' },
+  events:    { en: 'Event log', ar: 'سجل الأحداث' },
+  risk:      { en: 'Risk scenarios', ar: 'سيناريوهات المخاطر' },
+  risk_d:    { en: 'Push readings out of range. Warnings do not stop the mist.', ar: 'تدفع القراءات خارج النطاق؛ التحذيرات لا توقف الرذاذ.' },
+  warning:   { en: 'WARNING', ar: 'تحذير' },
+  warning_d: { en: 'Readings outside the safe range. Mist continues; lab sample recommended.', ar: 'قراءات خارج النطاق الآمن؛ يستمر الرذاذ ويُوصى بأخذ عينة مخبرية.' },
+  WARN:      { en: 'Warning', ar: 'تحذير' },
   note:   { en: 'Demo twin · simulated data · AI scores are screening probabilities, not lab confirmation.', ar: 'توأم رقمي للعرض · بيانات محاكاة · نتائج AI احتمالات فحص وليست تأكيدًا مخبريًا.' },
 };

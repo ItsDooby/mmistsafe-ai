@@ -57,12 +57,35 @@ h2,h3,h4,p{margin:0}
 #alarm span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @keyframes pulse{50%{box-shadow:0 8px 36px #c4382b80}}
 /* parts drawer */
-#parts{position:absolute;top:14px;bottom:84px;inset-inline-start:14px;width:268px;background:#fff;border:1px solid var(--line);border-radius:13px;box-shadow:0 8px 30px #10213f18;z-index:7;display:flex;flex-direction:column;transform:translateX(-120%);transition:transform .3s;overflow:hidden}
-[dir=rtl] #parts{transform:translateX(120%)}
-#parts.open{transform:none}
-#parts .ph{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--line);font-size:13px}
+#parts,#reports{position:absolute;top:14px;bottom:84px;inset-inline-start:14px;width:268px;background:#fff;border:1px solid var(--line);border-radius:13px;box-shadow:0 8px 30px #10213f18;z-index:7;display:flex;flex-direction:column;transform:translateX(-120%);transition:transform .3s;overflow:hidden}
+[dir=rtl] #parts,[dir=rtl] #reports{transform:translateX(120%)}
+#parts.open,#reports.open{transform:none}#reports{width:330px}
+#parts .ph,#reports .ph{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--line);font-size:13px}
 .x{border:0;background:#f1f4f9;border-radius:6px;width:26px;height:26px;font-size:16px;line-height:1;color:var(--slate);flex-shrink:0}
 .plist{overflow:auto;padding:6px 10px 14px}
+.rbody{overflow:auto;padding:12px 14px 16px;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;align-content:start}#replist,#evlist{min-width:0}
+#reports .faults label.on{border-color:#c7d8f6;background:#f2f6ff}#reports .faults label.on .sw{background:var(--blue)}
+.rbody h4{font-size:9.5px;letter-spacing:1.4px;text-transform:uppercase;color:#7486a3;font-weight:800;margin-top:6px}
+[dir=rtl] .rbody h4{letter-spacing:0}
+.wide{width:100%}.sm{padding:6px 9px;font-size:11px}
+#replist{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+.rep{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:9px;padding:8px 10px}
+.rep>div{flex:1;min-width:0}.rep b{display:block;font-size:11.5px}.rep small{display:block;font-size:10px;color:var(--slate);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kd{width:8px;height:8px;border-radius:50%;flex-shrink:0;background:#9aa8bf}
+.kd.fault{background:#c4382b}.kd.clear,.kd.ok{background:#1a9a5f}.kd.warn{background:#b7791f}.kd.sample,.kd.lab{background:#2464ef}.kd.manual{background:#101e3b}
+#evlist{display:grid;gap:2px;font-size:10.5px}
+.ev{display:grid;grid-template-columns:8px 52px minmax(0,1fr);gap:8px;align-items:center;padding:4px 2px;border-bottom:1px solid #eef1f6}
+.ev span:nth-child(2){color:var(--slate);font-variant-numeric:tabular-nums}
+#toast{position:absolute;inset-inline-end:14px;bottom:84px;display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:11px;padding:10px 10px 10px 14px;box-shadow:0 10px 30px #10213f26;z-index:9;max-width:360px;animation:tin .3s ease}
+#toast>div{flex:1;min-width:0}#toast b{display:block;font-size:12px}#toast small{display:block;font-size:10.5px;color:var(--slate);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@keyframes tin{from{transform:translateY(10px);opacity:0}}
+.toolbar button{position:relative}
+.badge{position:absolute;top:2px;inset-inline-end:8px;min-width:16px;height:16px;border-radius:8px;background:#c4382b;color:#fff;font-size:9.5px;font-weight:800;display:grid;place-items:center;padding:0 4px}
+#alarm.warn{background:#b7791f;box-shadow:0 8px 28px #b7791f40;animation:none}
+.statecard.warn{background:#b7791f;color:#fff}.statecard.warn p{color:#fff3dc}
+.rrow.warn strong,.rd.warn strong{color:#b7791f}
+.faults.risk label.on{border-color:#f1d9a8;background:#fffaf0}.faults.risk label.on .sw{background:#b7791f}
+[data-genrep]{margin-top:10px}
 .plist h4{font-size:9.5px;letter-spacing:1.4px;text-transform:uppercase;color:#7486a3;padding:14px 6px 6px;font-weight:800}
 [dir=rtl] .plist h4{letter-spacing:0}
 .plist button{display:flex;align-items:center;gap:9px;width:100%;border:0;background:none;padding:7px 6px;border-radius:7px;text-align:start;font-size:12px}
@@ -209,7 +232,7 @@ select{width:100%;background:#fff;border:1px solid #cbd6e6;border-radius:6px;pad
   .panel{border-inline-start:0;border-top:1px solid var(--line)}
   .pcard{width:auto;inset-inline:10px;top:auto;bottom:78px;max-height:45%}
   .toolbar{bottom:10px}.toolbar button{min-width:52px;padding:6px 8px}.hint{display:none}
-  #parts{width:auto;inset-inline-end:14px}
+  #parts,#reports{width:auto;inset-inline-end:14px}#toast{inset-inline:10px;bottom:72px;max-width:none}
 }
 </style>
 </head>
@@ -237,12 +260,23 @@ select{width:100%;background:#fff;border:1px solid #cbd6e6;border-radius:6px;pad
       <div id="alarm" hidden></div>
       <aside id="parts"><div class="ph"><strong data-t="parts"></strong><button class="x" aria-label="close">×</button></div><div id="plist" class="plist"></div></aside>
       <div id="card" class="pcard" hidden></div>
+      <aside id="reports"><div class="ph"><strong data-t="reports"></strong><button class="x" aria-label="close">×</button></div>
+        <div class="rbody">
+          <p class="muted" data-t="auto_gen"></p>
+          <div class="faults"><label><input type="checkbox" id="autodl"><span class="sw"></span><span><strong data-t="auto_dl"></strong><small data-t="auto_dl_d"></small></span></label></div>
+          <button class="primary wide" id="genrep" data-t="gen_rep"></button>
+          <div id="replist"></div>
+          <h4 data-t="events"></h4>
+          <div id="evlist"></div>
+        </div></aside>
+      <div id="toast" role="status" hidden></div>
       <div class="hint" data-t="hint"></div>
       <div class="toolbar">
         <button id="tb-parts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg><span data-t="parts"></span></button>
         <button id="tb-explode"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg><span data-t="explode"></span></button>
         <button id="tb-labels"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></svg><span data-t="labels"></span></button>
         <button id="tb-rotate"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg><span data-t="rotate"></span></button>
+        <button id="tb-reports"><span class="badge" hidden></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8"/></svg><span data-t="reports"></span></button>
         <button id="tb-reset"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/></svg><span data-t="reset"></span></button>
       </div>
     </section>
